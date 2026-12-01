@@ -1,5 +1,5 @@
 const { pool } = require('../config/db');
-const { calculateStaffAvailableSlots, calculateMultiStaffAvailableSlots, timeToMinutes } = require('../services/availability.service');
+const { calculateStaffAvailableSlots, calculateMultiStaffAvailableSlots, findStaffOverlappingJobs, parseSlotRange, timeToMinutes } = require('../services/availability.service');
 const notificationService = require('../services/notification.service');
 const { dispatchN8NWebhook } = require('../services/webhook.service');
 
@@ -582,7 +582,7 @@ const dispatchJob = async (req, res, next) => {
     // locking (FOR UPDATE) re-check against the latest committed rows catches a
     // slot grabbed a split-second earlier — mirroring the tenant-booking guard in
     // public.controller.js's submitPublicBooking.
-    dispatchLockKey = `booking_${finalStaffId}_${targetDate}_${targetSlot}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64);
+    dispatchLockKey = `booking_${finalStaffId}_${targetDate}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64);
     const [[dispatchLockRow]] = await connection.query('SELECT GET_LOCK(?, 10) as acquired', [dispatchLockKey]);
     if (dispatchLockRow?.acquired !== 1) {
       await connection.rollback();
@@ -594,12 +594,16 @@ const dispatchJob = async (req, res, next) => {
     }
 
     try {
-      const [dispatchConflictRows] = await connection.query(
-        `SELECT id FROM work_orders
-         WHERE assigned_staff_id = ? AND scheduled_date = ? AND scheduled_time_slot = ? AND id != ?
-           AND (pipeline_stage IS NULL OR pipeline_stage NOT IN ('Cancelled', 'Jobs Waiting Booking', 'Jobs Awaiting Booking', 'Waiting Job Booking'))
-         FOR UPDATE`,
-        [finalStaffId, targetDate, targetSlot, targetJobId]
+      const dispatchRange = parseSlotRange(targetSlot) || {
+        start: timeToMinutes(targetSlot),
+        end: timeToMinutes(targetSlot) + Math.round(finalDuration * 60),
+      };
+      const dispatchConflictRows = await findStaffOverlappingJobs(
+        finalStaffId,
+        targetDate,
+        dispatchRange.start,
+        dispatchRange.end,
+        { excludeJobId: targetJobId, connection, forUpdate: true }
       );
 
       if (dispatchConflictRows.length > 0) {

@@ -1,5 +1,5 @@
 const { pool } = require('../config/db');
-const { calculateStaffAvailableSlots, calculateMultiStaffAvailableSlots, timeToMinutes } = require('../services/availability.service');
+const { calculateStaffAvailableSlots, calculateMultiStaffAvailableSlots, findStaffOverlappingJobs, parseSlotRange, timeToMinutes } = require('../services/availability.service');
 const notificationService = require('../services/notification.service');
 const { dispatchN8NWebhook } = require('../services/webhook.service');
 
@@ -492,6 +492,7 @@ const getPublicBookingAvailableSlots = async (req, res, next) => {
 // @access  Private (Office Admin & Staff)
 const dispatchJob = async (req, res, next) => {
   const connection = await pool.getConnection();
+  let dispatchLockKey = null; // MySQL named lock key, released in every exit path below
   try {
     const {
       workOrderId, id, jobId, work_order_id,
@@ -573,6 +574,56 @@ const dispatchJob = async (req, res, next) => {
       });
     }
 
+    // ── Hard anti-double-booking guard ──────────────────────────────────────
+    // The availability check above reads existing jobs with a plain SELECT, so two
+    // admins dispatching different jobs onto the same technician/slot at the same
+    // instant could both pass it before either write commits. A MySQL named lock
+    // serializes concurrent dispatches for this technician/date/slot, then a
+    // locking (FOR UPDATE) re-check against the latest committed rows catches a
+    // slot grabbed a split-second earlier — mirroring the tenant-booking guard in
+    // public.controller.js's submitPublicBooking.
+    dispatchLockKey = `booking_${finalStaffId}_${targetDate}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64);
+    const [[dispatchLockRow]] = await connection.query('SELECT GET_LOCK(?, 10) as acquired', [dispatchLockKey]);
+    if (dispatchLockRow?.acquired !== 1) {
+      await connection.rollback();
+      connection.release();
+      return res.status(409).json({
+        success: false,
+        message: 'Booking Rejected: This slot is currently being dispatched by someone else. Please try again in a moment.',
+      });
+    }
+
+    try {
+      const dispatchRange = parseSlotRange(targetSlot) || {
+        start: timeToMinutes(targetSlot),
+        end: timeToMinutes(targetSlot) + Math.round(finalDuration * 60),
+      };
+      const dispatchConflictRows = await findStaffOverlappingJobs(
+        finalStaffId,
+        targetDate,
+        dispatchRange.start,
+        dispatchRange.end,
+        { excludeJobId: targetJobId, connection, forUpdate: true }
+      );
+
+      if (dispatchConflictRows.length > 0) {
+        await connection.query('SELECT RELEASE_LOCK(?)', [dispatchLockKey]).catch(() => {});
+        dispatchLockKey = null;
+        await connection.rollback();
+        connection.release();
+        return res.status(409).json({
+          success: false,
+          message: `Booking Rejected: Technician ID ${finalStaffId} was just booked for this slot by someone else. Please choose another time.`,
+        });
+      }
+    } catch (conflictErr) {
+      await connection.query('SELECT RELEASE_LOCK(?)', [dispatchLockKey]).catch(() => {});
+      dispatchLockKey = null;
+      await connection.rollback();
+      connection.release();
+      throw conflictErr;
+    }
+
     // 3. Track History & Commit Dispatch / Booking Update
     const isReschedule = (job.scheduled_date && (String(job.scheduled_date).substring(0, 10) !== targetDate || job.scheduled_time_slot !== targetSlot));
     const isReassignment = (job.assigned_staff_id && job.assigned_staff_id !== finalStaffId);
@@ -623,6 +674,8 @@ const dispatchJob = async (req, res, next) => {
     );
 
     await connection.commit();
+    await connection.query('SELECT RELEASE_LOCK(?)', [dispatchLockKey]).catch(() => {});
+    dispatchLockKey = null;
     connection.release();
 
     const [updatedRows] = await pool.query(
@@ -817,7 +870,10 @@ const dispatchJob = async (req, res, next) => {
       data: formatJobRow(updatedRows[0], req.user ? req.user.role : null),
     });
   } catch (err) {
-    await connection.rollback();
+    if (dispatchLockKey) {
+      await connection.query('SELECT RELEASE_LOCK(?)', [dispatchLockKey]).catch(() => {});
+    }
+    await connection.rollback().catch(() => {});
     connection.release();
     next(err);
   }

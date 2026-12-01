@@ -64,6 +64,7 @@ export default function MaintenanceStaffPortalPage() {
   const [uploading, setUploading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [completeError, setCompleteError] = useState('');
   const [activeJobId, setActiveJobId] = useState(null);
   const [inspectJob, setInspectJob] = useState(null);
   const [completeJobTarget, setCompleteJobTarget] = useState(null);
@@ -117,6 +118,7 @@ export default function MaintenanceStaffPortalPage() {
   }, [loadStaffPortalData]);
 
   const openCompleteModal = useCallback(async (job) => {
+    setCompleteError('');
     setCompleteJobTarget(job);
     setReportText(job.workReport || '');
     setBeforePhotos([]);
@@ -353,28 +355,30 @@ export default function MaintenanceStaffPortalPage() {
 
   const handleCompleteJob = async (e) => {
     e.preventDefault();
+    setCompleteError('');
     if (!reportText.trim()) {
-      alert('Please enter technician work completion notes before completing.');
+      setCompleteError('Please enter technician work completion notes in SECTION 1 before completing.');
       return;
     }
 
     if (!afterPhotos || afterPhotos.length === 0) {
-      alert('At least one after-photo is required to complete the job. Please select or take an after-photo in SECTION 3.');
+      setCompleteError('At least one after-photo is required to complete the job. Please upload an after-photo in SECTION 3.');
       return;
     }
     if (materialsUsed === null) {
-      alert('Please answer whether any materials were used (Yes or No).');
+      setCompleteError('Please answer whether any materials were used (Yes or No) in SECTION 4.');
       return;
     }
     if (materialsUsed === true && materials.length === 0) {
-      alert('You indicated materials were used. Please add at least one material entry.');
+      setCompleteError('You selected YES for materials — please add at least one material entry in SECTION 4.');
       return;
     }
     if (materialsUsed === true) {
       for (const m of materials) {
-        if (!m.material_name || !m.material_name.trim()) { alert('All materials must have a description.'); return; }
-        const p = parseFloat(m.price !== undefined ? m.price : m.unit_cost);
-        if (isNaN(p) || p < 0) { alert('All materials must have a valid price (>= 0).'); return; }
+        if (!m.material_name || !m.material_name.trim()) { setCompleteError('All materials must have a description.'); return; }
+        const rawCost = m.price !== undefined ? m.price : m.unit_cost;
+        const p = (rawCost === '' || rawCost === null || rawCost === undefined) ? 0 : parseFloat(rawCost);
+        if (isNaN(p) || p < 0) { setCompleteError('All materials must have a valid price (>= 0).'); return; }
       }
     }
 
@@ -411,11 +415,10 @@ export default function MaintenanceStaffPortalPage() {
       }
 
       await staffPortalService.completeJobAtomic(completeJobTarget.id, formData);
-      alert('✓ Work Order completed successfully!');
       setCompleteJobTarget(null);
       await loadStaffPortalData();
     } catch (err) {
-      alert(`⚠️ Completion Failed: ${err.response?.data?.message || err.message}`);
+      setCompleteError(err.response?.data?.message || err.message || 'Failed to complete work order.');
     } finally {
       setSubmitting(false);
     }
@@ -1314,6 +1317,13 @@ export default function MaintenanceStaffPortalPage() {
                   </button>
                 </div>
 
+                {completeError && (
+                  <div className="w-full p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-start gap-2">
+                    <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                    <span>{completeError}</span>
+                  </div>
+                )}
+
                 <div className="flex items-center gap-2 justify-end">
                   {afterPhotos.length === 0 && (
                     <span className="text-[11px] font-bold text-red-600 flex items-center gap-1 bg-red-50 border border-red-200 px-2.5 py-1 rounded-lg">
@@ -1322,17 +1332,17 @@ export default function MaintenanceStaffPortalPage() {
                   )}
                   <button
                     type="submit"
-                    disabled={submitting || afterPhotos.length === 0}
+                    disabled={submitting}
                     className={`px-6 py-2.5 rounded-xl font-bold text-white text-xs shadow-lg transition-all flex items-center gap-2 ${
                       afterPhotos.length > 0 && !submitting
                         ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer shadow-emerald-600/20'
-                        : 'bg-slate-300 text-slate-500 cursor-not-allowed border border-slate-300 shadow-none'
+                        : 'bg-amber-600 hover:bg-amber-700 cursor-pointer shadow-amber-600/20'
                     }`}
                   >
                     {submitting ? (
                       <><Loader2 size={15} className="animate-spin" /> Finalizing...</>
                     ) : afterPhotos.length === 0 ? (
-                      <><Camera size={15} /> Upload Photos to Complete</>
+                      <><Camera size={15} /> Complete Job (Photo Required)</>
                     ) : (
                       <><CheckCircle2 size={15} /> Complete Job</>
                     )}

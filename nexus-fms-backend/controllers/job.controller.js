@@ -10,6 +10,7 @@ const { buildWorkReference, extractReferenceFromText } = require('../utils/workR
 const { syncWorkOrderToAsana, deleteAsanaTask } = require('../services/asana.service');
 const { isUKLandline, isUKMobile, canReceiveSMS } = require('../utils/phoneNormalizer');
 const { normalizeStaffId, isStaffAssignedToJob } = require('../utils/staffId');
+const { findStaffOverlappingJobs, parseSlotRange, timeToMinutes } = require('../services/availability.service');
 
 
 // Helper to format any date input to strict YYYY-MM-DD
@@ -131,15 +132,7 @@ const formatJobRow = (r, role) => {
     jobNumber: r.job_number,
     workOrderReference: r.work_order_reference || null,
     section: r.pipeline_stage, // Maps to 5 Kanban stages
-    title: formatJobTitle(
-      r.title,
-      r.job_number,
-      r.manager_name,
-      rawAddress,
-      r.description,
-      r.original_sender_email || r.manager_email,
-      r.work_order_reference
-    ),
+    title: r.title || r.job_number || 'Work Order',
     tenantId: r.resident_id || null,
     tenantName: finalResidentName,
     contactPhone: rawPhone,
@@ -264,7 +257,7 @@ const getJobs = async (req, res, next) => {
     // Role-based data isolation
     if (req.user && req.user.role === 'MAINTENANCE_STAFF') {
       if (req.user.staffProfileId) {
-        sql += ' AND (w.assigned_staff_id = ? AND ? IS NOT NULL)';
+        sql += ' AND (w.assigned_staff_id = ? OR (w.assigned_staff_ids IS NOT NULL AND JSON_CONTAINS(w.assigned_staff_ids, CAST(? AS CHAR), "$")))';
         queryParams.push(req.user.staffProfileId, req.user.staffProfileId);
       } else {
         // If they have no profile yet, they shouldn't see any jobs
@@ -596,7 +589,7 @@ const moveJobStage = async (req, res, next) => {
       normalizedStage = 'Jobs Waiting Booking';
     }
 
-    const [existing] = await pool.query('SELECT id, assigned_staff_id, pipeline_stage FROM work_orders WHERE id = ?', [id]);
+    const [existing] = await pool.query('SELECT id, assigned_staff_id, assigned_staff_ids, pipeline_stage FROM work_orders WHERE id = ?', [id]);
     if (existing.length === 0) {
       return res.status(404).json({
         success: false,
@@ -609,7 +602,7 @@ const moveJobStage = async (req, res, next) => {
       const [userStaffProfile] = await pool.query('SELECT id FROM staff_profiles WHERE user_id = ?', [req.user.id]);
       const currentStaffProfileId = userStaffProfile.length > 0 ? userStaffProfile[0].id : null;
 
-      if (!currentStaffProfileId || existing[0].assigned_staff_id !== currentStaffProfileId) {
+      if (!currentStaffProfileId || !isStaffAssignedToJob(currentStaffProfileId, existing[0].assigned_staff_id, existing[0].assigned_staff_ids)) {
         return res.status(403).json({
           success: false,
           message: 'Forbidden. Maintenance Staff can only move work orders assigned to them.',
@@ -1034,20 +1027,18 @@ const updateJobStatus = async (req, res, next) => {
       ])].filter(v => v !== null && v !== undefined);
 
       if (staffIdsForCheck.length > 0) {
-        const conflictConditions = staffIdsForCheck
-          .map(() => '(assigned_staff_id = ? OR (assigned_staff_ids IS NOT NULL AND JSON_CONTAINS(assigned_staff_ids, CAST(? AS CHAR), "$")))')
-          .join(' OR ');
-        const conflictParams = staffIdsForCheck.flatMap(sId => [sId, sId]);
+        const slotRange = parseSlotRange(schedSlot) || (() => {
+          const startMin = timeToMinutes(schedSlot);
+          const durMins = Math.round((parseFloat(durVal || existing[0].duration_hours || 1.5)) * 60);
+          return { start: startMin, end: startMin + durMins };
+        })();
 
-        const [conflictRows] = await pool.query(
-          `SELECT w.id, w.job_number, w.title, u.full_name as staff_name
-           FROM work_orders w
-           LEFT JOIN staff_profiles sp ON w.assigned_staff_id = sp.id
-           LEFT JOIN users u ON sp.user_id = u.id
-           WHERE w.scheduled_date = ? AND w.scheduled_time_slot = ? AND w.id != ?
-             AND (w.pipeline_stage IS NULL OR w.pipeline_stage NOT IN ('Cancelled', 'Jobs Waiting Booking', 'Jobs Awaiting Booking', 'Waiting Job Booking'))
-             AND (${conflictConditions})`,
-          [schedDate, schedSlot, id, ...conflictParams]
+        const conflictRows = await findStaffOverlappingJobs(
+          staffIdsForCheck,
+          schedDate,
+          slotRange.start,
+          slotRange.end,
+          { excludeJobId: id, connection: pool, includeStaffName: true }
         );
 
         if (conflictRows.length > 0) {

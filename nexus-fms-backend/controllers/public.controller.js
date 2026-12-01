@@ -396,7 +396,13 @@ const submitPublicQuoteUpload = async (req, res, next) => {
   }
 };
 
-const { calculateStaffAvailableSlots, calculateMultiStaffAvailableSlots, timeToMinutes } = require('../services/availability.service');
+const {
+  calculateStaffAvailableSlots,
+  calculateMultiStaffAvailableSlots,
+  findStaffOverlappingJobs,
+  parseSlotRange,
+  timeToMinutes,
+} = require('../services/availability.service');
 
 // Finds the candidate slot matching the tenant-submitted value by comparing clock-time (minutes),
 // not raw string equality — tolerates spacing/format differences between what the slots API
@@ -509,16 +515,44 @@ const submitPublicBooking = async (req, res, next) => {
       });
     }
 
-    // Extract preferred or selected staff from request body if passed
+    // Extract preferred or selected staff from request body if passed (aligned with getPublicBookingAvailableSlots)
+    const allowedStaffNums = assignedStaffIds
+      .map((id) => parseInt(String(id).replace(/^(stf-|usr-)/i, ''), 10))
+      .filter((n) => !isNaN(n));
+
     const staffIdFromBody = req.body.assignedStaffId || req.body.assigned_staff_id;
     if (staffIdFromBody && staffIdFromBody !== 'ANY') {
-      const parsedId = parseInt(String(staffIdFromBody).replace('stf-', ''), 10);
-      if (!isNaN(parsedId)) assignedStaffId = parsedId;
+      const parsedId = parseInt(String(staffIdFromBody).replace(/^(stf-|usr-)/i, ''), 10);
+      if (!isNaN(parsedId)) {
+        if (allowedStaffNums.length > 0 && !allowedStaffNums.includes(parsedId)) {
+          // Allow fallback contractor ONLY when single-allocated contractor has 0 slots on dateVal (mirrors getPublicBookingAvailableSlots)
+          let fallbackAllowed = false;
+          if (!requiresMultiple && allowedStaffNums.length === 1) {
+            const primaryAvail = await calculateStaffAvailableSlots(allowedStaffNums[0], dateVal, durationHours, connection);
+            if (!primaryAvail.availableSlots || primaryAvail.availableSlots.length === 0) {
+              const [activeTarget] = await connection.query(
+                `SELECT sp.id FROM staff_profiles sp JOIN users u ON sp.user_id = u.id WHERE sp.id = ? AND u.role = 'MAINTENANCE_STAFF' AND (u.is_active = 1 OR u.is_active IS NULL)`,
+                [parsedId]
+              );
+              fallbackAllowed = activeTarget.length > 0;
+            }
+          }
+          if (!fallbackAllowed) {
+            await connection.rollback();
+            connection.release();
+            return res.status(403).json({
+              success: false,
+              message: 'This time slot is not available for the assigned technician. Please choose another available slot.',
+            });
+          }
+        }
+        assignedStaffId = parsedId;
+      }
     }
 
-    // If still no specific staff chosen, resolve from eligible candidates
+    // If still no specific staff chosen (or single allocated contractor has 0 slots on dateVal), resolve from eligible candidates
     if (!assignedStaffId) {
-      let candidateIds = assignedStaffIds;
+      let candidateIds = allowedStaffNums;
       if (candidateIds.length === 0) {
         // Open to any active maintenance contractor
         const [allStaff] = await connection.query(
@@ -543,20 +577,54 @@ const submitPublicBooking = async (req, res, next) => {
       connection.release();
       return res.status(400).json({
         success: false,
-        message: `Booking Rejected: No available contractor found for slot '${slotVal}' on ${dateVal}. Please choose another slot.`,
+        message: `No technician is available for '${slotVal}' on ${dateVal}. Please choose another time slot or date.`,
       });
     }
 
-    // Validate Slot Availability for assigned staff
-    const availabilityResult = await calculateStaffAvailableSlots(assignedStaffId, dateVal, durationHours, connection);
-    const matchedSlot = findMatchingSlot(availabilityResult.availableSlots, slotVal);
+    // Validate Slot Availability (for Team Jobs check ALL required staff; otherwise check assignedStaffId + single-staff fallback)
+    let availabilityResult = await calculateStaffAvailableSlots(assignedStaffId, dateVal, durationHours, connection);
+    let matchedSlot = findMatchingSlot(availabilityResult.availableSlots, slotVal);
+
+    if (!matchedSlot && !requiresMultiple && allowedStaffNums.length === 1 && assignedStaffId === allowedStaffNums[0]) {
+      const primaryHasAny = availabilityResult.availableSlots && availabilityResult.availableSlots.length > 0;
+      if (!primaryHasAny) {
+        const [otherStaff] = await connection.query(
+          `SELECT sp.id FROM staff_profiles sp JOIN users u ON sp.user_id = u.id WHERE u.role = 'MAINTENANCE_STAFF' AND (u.is_active = 1 OR u.is_active IS NULL) AND sp.id != ?`,
+          [assignedStaffId]
+        );
+        for (const s of otherStaff) {
+          const altAvail = await calculateStaffAvailableSlots(s.id, dateVal, durationHours, connection);
+          const altMatch = findMatchingSlot(altAvail.availableSlots, slotVal);
+          if (altMatch) {
+            assignedStaffId = s.id;
+            availabilityResult = altAvail;
+            matchedSlot = altMatch;
+            break;
+          }
+        }
+      }
+    }
+
+    if (matchedSlot && requiresMultiple && allowedStaffNums.length > 1) {
+      for (const teamStaffId of allowedStaffNums) {
+        if (teamStaffId === assignedStaffId) continue;
+        const teamAvail = await calculateStaffAvailableSlots(teamStaffId, dateVal, durationHours, connection);
+        if (!findMatchingSlot(teamAvail.availableSlots, slotVal)) {
+          matchedSlot = null;
+          availabilityResult = {
+            reason: 'One or more required team technicians are no longer available for this slot. Please choose another slot.',
+          };
+          break;
+        }
+      }
+    }
 
     if (!matchedSlot) {
       await connection.rollback();
       connection.release();
       return res.status(400).json({
         success: false,
-        message: availabilityResult.reason || `Booking Rejected: Time slot '${slotVal}' on ${dateVal} is not available (Outside shift, technician is off, or already booked).`,
+        message: availabilityResult.reason || `The time slot '${slotVal}' on ${dateVal} is no longer available. Please choose another slot.`,
       });
     }
 
@@ -565,16 +633,14 @@ const submitPublicBooking = async (req, res, next) => {
     const canonicalSlot = matchedSlot.timeSlot || slotVal;
 
     // ── Hard anti-double-booking guard ──────────────────────────────────────
-    // A MySQL named lock serializes any concurrent booking-confirmations for the
-    // same technician/date/slot. The check below runs as a locking (FOR UPDATE)
-    // read, which — unlike the plain SELECT in calculateStaffAvailableSlots —
-    // always sees the latest committed row, so a slot another tenant grabbed a
-    // split-second earlier is reliably caught instead of both writes racing through.
+    // A MySQL named lock per technician+date serializes any concurrent booking
+    // confirmations so overlapping slots (e.g. 09:00-10:30 vs 10:00-11:00) cannot
+    // race past each other. The overlap check runs as a locking (FOR UPDATE) read.
     const finalStaffIds = (requiresMultiple && assignedStaffIds.length > 1) ? assignedStaffIds : [assignedStaffId];
     const staffIdsToGuard = [...new Set(finalStaffIds)].sort((a, b) => a - b);
     const acquiredLockKeys = [];
     for (const sId of staffIdsToGuard) {
-      const key = `booking_${sId}_${dateVal}_${canonicalSlot}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64);
+      const key = `booking_${sId}_${dateVal}`.replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 64);
       const [[lockRow]] = await connection.query('SELECT GET_LOCK(?, 10) as acquired', [key]);
       if (lockRow?.acquired !== 1) {
         for (const heldKey of acquiredLockKeys) {
@@ -592,18 +658,16 @@ const submitPublicBooking = async (req, res, next) => {
       bookingLockKey = acquiredLockKeys;
     }
 
-    const staffConflictConditions = staffIdsToGuard
-      .map(() => '(assigned_staff_id = ? OR (assigned_staff_ids IS NOT NULL AND JSON_CONTAINS(assigned_staff_ids, CAST(? AS CHAR), "$")))')
-      .join(' OR ');
-    const staffConflictParams = staffIdsToGuard.flatMap(sId => [sId, sId]);
-
-    const [conflictRows] = await connection.query(
-      `SELECT id FROM work_orders
-       WHERE scheduled_date = ? AND scheduled_time_slot = ? AND id != ?
-         AND (pipeline_stage IS NULL OR pipeline_stage NOT IN ('Cancelled', 'Jobs Waiting Booking', 'Jobs Awaiting Booking', 'Waiting Job Booking'))
-         AND (${staffConflictConditions})
-       FOR UPDATE`,
-      [dateVal, canonicalSlot, workOrderId, ...staffConflictParams]
+    const canonicalRange = parseSlotRange(canonicalSlot) || {
+      start: timeToMinutes(matchedSlot.startTime),
+      end: timeToMinutes(matchedSlot.startTime) + Math.round(durationHours * 60),
+    };
+    const conflictRows = await findStaffOverlappingJobs(
+      staffIdsToGuard,
+      dateVal,
+      canonicalRange.start,
+      canonicalRange.end,
+      { excludeJobId: workOrderId, connection, forUpdate: true }
     );
 
     if (conflictRows.length > 0) {

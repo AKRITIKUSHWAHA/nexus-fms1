@@ -50,11 +50,13 @@ export default function ResidentBookingPage() {
 
   // Re-calculate duration-based slots whenever selectedDate or request changes
   const [availabilityMessage, setAvailabilityMessage] = useState('');
+  const [bookingError, setBookingError] = useState('');
   const [aiJobCategory, setAiJobCategory] = useState('');
 
   useEffect(() => {
     const fetchSlots = async () => {
       if (secureToken && selectedDate) {
+        setBookingError('');
         try {
           const slotsRes = await publicPortalService.getPublicAvailableSlots(secureToken, selectedDate);
           const rawSlots = slotsRes?.availability?.availableSlots || slotsRes?.availableSlots || [];
@@ -88,7 +90,7 @@ export default function ResidentBookingPage() {
           setSelectedSlot(null);
         } catch (err) {
           setAvailableSlots([]);
-          setAvailabilityMessage('Staff is not available on this date. Please select another date.');
+          setAvailabilityMessage(err.message || 'Unable to load available slots for this date. Please select another date.');
         }
       }
     };
@@ -98,6 +100,7 @@ export default function ResidentBookingPage() {
   // Handle Confirm Booking
   const handleConfirmBooking = async () => {
     if (!selectedSlot) return;
+    setBookingError('');
 
     try {
       const timeSlotStr = typeof selectedSlot === 'string' ? selectedSlot : (selectedSlot.timeSlot || selectedSlot.startTime);
@@ -113,7 +116,7 @@ export default function ResidentBookingPage() {
       await loadRequestData();
       setMode('VIEW');
     } catch (err) {
-      alert(err.message || 'Slot no longer available. Please select another slot.');
+      setBookingError(err.message || 'This slot is no longer available. Please select another slot.');
     }
   };
 
@@ -396,6 +399,12 @@ export default function ResidentBookingPage() {
               </div>
 
               {/* Submit Confirmation Button */}
+              {bookingError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-start gap-2">
+                  <AlertCircle size={15} className="shrink-0 mt-0.5" />
+                  <span>{bookingError}</span>
+                </div>
+              )}
               {mode === 'RESCHEDULE' ? (
                 <button
                   disabled={!selectedSlot}

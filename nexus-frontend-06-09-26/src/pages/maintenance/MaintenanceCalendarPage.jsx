@@ -1361,6 +1361,7 @@ export default function MaintenanceCalendarPage() {
                                 const cardHeight = isMultiLane ? '52px' : 'calc(100% - 16px)';
                                 const isCurrentDragging = draggingJob?.id === job.id;
                                 const isDone = job.section === 'Completed Jobs' || job.pipeline_stage === 'Completed Jobs';
+                                const isInvoiced = job.section === 'Invoiced' || job.section === 'Invoice' || job.pipeline_stage === 'Invoiced' || job.pipeline_stage === 'Invoice';
 
                                 return (
                                   <div
@@ -1372,32 +1373,42 @@ export default function MaintenanceCalendarPage() {
                                     style={{
                                       left: `calc(${job.leftPercent}% + 2px)`,
                                       width: `calc(${job.widthPercent}% - 4px)`,
-                                      borderLeftColor: isDone ? '#dc2626' : (staff.color || '#009bf2'),
+                                      borderLeftColor: isDone ? '#16a34a' : isInvoiced ? '#2563eb' : (staff.color || '#009bf2'),
                                       top: cardTop,
                                       height: cardHeight,
                                     }}
                                     className={`absolute rounded-xl border-l-4 ${
                                       isMultiLane ? 'p-2 justify-between' : 'p-2.5 justify-between'
                                     } ${
-                                      isDone 
-                                        ? 'bg-red-50/95 border-red-300 ring-1 ring-red-300/60 shadow-xs' 
-                                        : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
+                                      isDone
+                                        ? 'bg-emerald-50/95 border-emerald-300 ring-1 ring-emerald-300/60 shadow-xs'
+                                        : isInvoiced
+                                          ? 'bg-blue-50/95 border-blue-300 ring-1 ring-blue-300/60 shadow-xs'
+                                          : 'bg-white border-slate-200 shadow-2xs hover:shadow-md'
                                     } hover:z-30 transition-all cursor-grab active:cursor-grabbing group flex flex-col overflow-hidden z-20 ${
                                       isCurrentDragging ? 'opacity-30 scale-95 border-dashed ring-2 ring-sky-400' : ''
                                     }`}
-                                    title={`${isDone ? '[COMPLETED JOB] ' : ''}Drag to reschedule time or contractor | Click to view: ${job.title} (${job.scheduledTimeSlot || ''}) - ${job.address || ''}`}
+                                    title={`${isDone ? '[COMPLETED JOB] ' : isInvoiced ? '[INVOICED] ' : ''}Drag to reschedule time or contractor | Click to view: ${job.title} (${job.scheduledTimeSlot || ''}) - ${job.address || ''}`}
                                   >
                                     {/* Top Line: Time + Priority + Duration */}
                                     <div className="flex items-center justify-between gap-1 leading-none">
                                       <span className={`text-[10px] font-mono font-bold truncate px-1.5 py-0.5 rounded ${
-                                        isDone ? 'text-red-950 bg-red-100 font-extrabold border border-red-200' : 'text-slate-800 bg-slate-100'
+                                        isDone
+                                          ? 'text-emerald-950 bg-emerald-100 font-extrabold border border-emerald-200'
+                                          : isInvoiced
+                                            ? 'text-blue-950 bg-blue-100 font-extrabold border border-blue-200'
+                                            : 'text-slate-800 bg-slate-100'
                                       }`}>
                                         ⏰ {job.scheduledTimeSlot || `${job.startHour}:${String(job.startMinute).padStart(2, '0')}`}
                                       </span>
                                       <div className="flex items-center gap-1 shrink-0">
                                         {isDone ? (
-                                          <span className="text-[9px] font-mono font-extrabold text-red-800 bg-red-100 px-1.5 py-0.5 rounded border border-red-300 flex items-center gap-1">
-                                            🔴 Completed
+                                          <span className="text-[9px] font-mono font-extrabold text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-300 flex items-center gap-1">
+                                            🟢 Completed
+                                          </span>
+                                        ) : isInvoiced ? (
+                                          <span className="text-[9px] font-mono font-extrabold text-blue-800 bg-blue-100 px-1.5 py-0.5 rounded border border-blue-300 flex items-center gap-1">
+                                            🔵 Invoiced
                                           </span>
                                         ) : (
                                           <>
@@ -1524,18 +1535,21 @@ export default function MaintenanceCalendarPage() {
                             <div className="my-1 space-y-1">
                               {dayBookings.slice(0, 2).map((b, bIdx) => {
                                 const isDone = b.section === 'Completed Jobs' || b.pipeline_stage === 'Completed Jobs';
+                                const isInvoiced = b.section === 'Invoiced' || b.section === 'Invoice' || b.pipeline_stage === 'Invoiced' || b.pipeline_stage === 'Invoice';
                                 return (
                                   <div
                                     key={bIdx}
                                     className={`text-[9px] font-bold px-1.5 py-0.5 rounded truncate flex items-center gap-1 border ${
-                                      isDone 
-                                        ? 'bg-red-50 text-red-950 border-red-300 font-extrabold' 
-                                        : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                      isDone
+                                        ? 'bg-emerald-50 text-emerald-950 border-emerald-300 font-extrabold'
+                                        : isInvoiced
+                                          ? 'bg-blue-50 text-blue-950 border-blue-300 font-extrabold'
+                                          : 'bg-slate-50 text-slate-800 border-slate-200'
                                     }`}
-                                    title={`${isDone ? '[COMPLETED] ' : ''}${b.timeSlot || ''}: ${b.title}`}
+                                    title={`${isDone ? '[COMPLETED] ' : isInvoiced ? '[INVOICED] ' : ''}${b.timeSlot || ''}: ${b.title}`}
                                   >
-                                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isDone ? 'bg-red-600' : 'bg-emerald-500'}`} />
-                                    <span className="truncate">{isDone ? `🔴 ${b.title}` : b.title}</span>
+                                    <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isDone ? 'bg-emerald-600' : isInvoiced ? 'bg-blue-600' : 'bg-slate-400'}`} />
+                                    <span className="truncate">{isDone ? `🟢 ${b.title}` : isInvoiced ? `🔵 ${b.title}` : b.title}</span>
                                   </div>
                                 );
                               })}
@@ -1628,30 +1642,38 @@ export default function MaintenanceCalendarPage() {
                             <div className="flex-1 space-y-1">
                               {matchingJobs.map(job => {
                                 const isDone = job.section === 'Completed Jobs' || job.pipeline_stage === 'Completed Jobs';
+                                const isInvoiced = job.section === 'Invoiced' || job.section === 'Invoice' || job.pipeline_stage === 'Invoiced' || job.pipeline_stage === 'Invoice';
                                 return (
                                   <div
                                     key={job.id}
                                     onClick={() => openJobModal(job)}
                                     className={`p-2 rounded-lg border flex items-center justify-between cursor-pointer transition-colors ${
-                                      isDone 
-                                        ? 'bg-red-50 border-red-300 hover:bg-red-100 text-red-950' 
-                                        : 'bg-emerald-50 border-emerald-200 hover:bg-emerald-100'
+                                      isDone
+                                        ? 'bg-emerald-50 border-emerald-300 hover:bg-emerald-100 text-emerald-950'
+                                        : isInvoiced
+                                          ? 'bg-blue-50 border-blue-300 hover:bg-blue-100 text-blue-950'
+                                          : 'bg-white border-slate-200 hover:bg-slate-50'
                                     }`}
                                   >
                                     <div>
-                                      <p className={`text-xs ${isDone ? 'font-black text-red-950' : 'font-extrabold text-emerald-950'}`}>
-                                        {isDone ? '🔴 [Completed] ' : ''}{job.title}
+                                      <p className={`text-xs ${isDone ? 'font-black text-emerald-950' : isInvoiced ? 'font-black text-blue-950' : 'font-extrabold text-slate-900'}`}>
+                                        {isDone ? '🟢 [Completed] ' : isInvoiced ? '🔵 [Invoiced] ' : ''}{job.title}
                                       </p>
                                       <p className="text-[10px] text-slate-500">{job.tenantName} &bull; {job.address}</p>
                                     </div>
                                     <div className="flex items-center gap-1.5">
                                       {isDone && (
-                                        <span className="text-[9px] font-black text-red-700 bg-red-100 px-1.5 py-0.5 rounded border border-red-300">
+                                        <span className="text-[9px] font-black text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded border border-emerald-300">
                                           COMPLETED
                                         </span>
                                       )}
+                                      {isInvoiced && (
+                                        <span className="text-[9px] font-black text-blue-700 bg-blue-100 px-1.5 py-0.5 rounded border border-blue-300">
+                                          INVOICED
+                                        </span>
+                                      )}
                                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                                        isDone ? 'text-red-800 bg-white border-red-200' : 'text-emerald-800 bg-white border-emerald-200'
+                                        isDone ? 'text-emerald-800 bg-white border-emerald-200' : isInvoiced ? 'text-blue-800 bg-white border-blue-200' : 'text-slate-700 bg-white border-slate-200'
                                       }`}>
                                         👤 {getStaffLabel(job, 'Tech')}
                                       </span>
@@ -1696,22 +1718,35 @@ export default function MaintenanceCalendarPage() {
                   {selectedDateBookings.length > 0 ? (
                     selectedDateBookings.map((job) => {
                       const isDone = job.section === 'Completed Jobs' || job.pipeline_stage === 'Completed Jobs';
+                      const isInvoiced = job.section === 'Invoiced' || job.section === 'Invoice' || job.pipeline_stage === 'Invoiced' || job.pipeline_stage === 'Invoice';
                       return (
                       <div key={job.id} className={`p-4 rounded-2xl border transition-all space-y-3 shadow-2xs ${
-                        isDone ? 'bg-red-50/60 border-red-300 hover:border-red-500' : 'bg-slate-50/90 border-slate-200 hover:border-[#00204a]'
+                        isDone
+                          ? 'bg-emerald-50/70 border-emerald-300 hover:border-emerald-500'
+                          : isInvoiced
+                            ? 'bg-blue-50/70 border-blue-300 hover:border-blue-500'
+                            : 'bg-slate-50/90 border-slate-200 hover:border-[#00204a]'
                       }`}>
                         <div className="flex items-start justify-between gap-2">
                           {isDone ? (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-red-100 text-red-900 border border-red-300">
-                              <span className="w-2 h-2 rounded-full bg-red-600" /> Completed Job
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
+                              <span className="w-2 h-2 rounded-full bg-emerald-600" /> Completed Job
+                            </span>
+                          ) : isInvoiced ? (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-blue-100 text-blue-900 border border-blue-300">
+                              <span className="w-2 h-2 rounded-full bg-blue-600" /> Invoiced
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300">
-                              <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" /> {job.section || 'BOOKED'}
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-800 border border-slate-300">
+                              <span className="w-2 h-2 rounded-full bg-slate-500" /> {job.section || 'BOOKED'}
                             </span>
                           )}
                           <span className={`text-xs font-mono font-bold px-2 py-0.5 rounded-lg border ${
-                            isDone ? 'text-red-900 bg-red-100 border-red-200' : 'text-amber-800 bg-amber-50 border-amber-200'
+                            isDone
+                              ? 'text-emerald-900 bg-emerald-100 border-emerald-200'
+                              : isInvoiced
+                                ? 'text-blue-900 bg-blue-100 border-blue-200'
+                                : 'text-amber-800 bg-amber-50 border-amber-200'
                           }`}>
                             ⏰ {job.scheduledTimeSlot} ({job.durationHours || 1.5}h)
                           </span>
@@ -1819,16 +1854,23 @@ export default function MaintenanceCalendarPage() {
               ) : (
                 searchedBookings.map((job) => {
                   const isDone = job.section === 'Completed Jobs' || job.pipeline_stage === 'Completed Jobs';
+                  const isInvoiced = job.section === 'Invoiced' || job.section === 'Invoice' || job.pipeline_stage === 'Invoiced' || job.pipeline_stage === 'Invoice';
                   return (
-                  <tr key={job.id} className={`transition-colors ${isDone ? 'bg-red-50/40 hover:bg-red-50/70' : 'hover:bg-slate-50/80'}`}>
+                  <tr key={job.id} className={`transition-colors ${
+                    isDone ? 'bg-emerald-50/50 hover:bg-emerald-50/80' : isInvoiced ? 'bg-blue-50/50 hover:bg-blue-50/80' : 'hover:bg-slate-50/80'
+                  }`}>
                     <td className="px-4 py-3.5">
                       {isDone ? (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-red-100 text-red-900 border border-red-300 shadow-2xs whitespace-nowrap">
-                          <span className="w-2 h-2 rounded-full bg-red-600" /> Completed Job
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-2xs whitespace-nowrap">
+                          <span className="w-2 h-2 rounded-full bg-emerald-600" /> Completed Job
+                        </span>
+                      ) : isInvoiced ? (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-blue-100 text-blue-900 border border-blue-300 shadow-2xs whitespace-nowrap">
+                          <span className="w-2 h-2 rounded-full bg-blue-600" /> Invoiced
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200 shadow-2xs whitespace-nowrap">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> {job.section || 'Booked Job'}
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold bg-slate-100 text-slate-800 border border-slate-200 shadow-2xs whitespace-nowrap">
+                          <span className="w-2 h-2 rounded-full bg-slate-500" /> {job.section || 'Booked Job'}
                         </span>
                       )}
                     </td>
@@ -1935,12 +1977,16 @@ export default function MaintenanceCalendarPage() {
 
               <div className="flex items-center gap-2">
                 {(selectedJob.section === 'Completed Jobs' || selectedJob.pipeline_stage === 'Completed Jobs') ? (
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-red-100 text-red-900 border border-red-300">
-                    🔴 COMPLETED JOB
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-emerald-100 text-emerald-900 border border-emerald-300">
+                    🟢 COMPLETED JOB
+                  </span>
+                ) : (selectedJob.section === 'Invoiced' || selectedJob.section === 'Invoice' || selectedJob.pipeline_stage === 'Invoiced' || selectedJob.pipeline_stage === 'Invoice') ? (
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-black bg-blue-100 text-blue-900 border border-blue-300">
+                    🔵 INVOICED
                   </span>
                 ) : (
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                    🟢 {selectedJob.section || 'SCHEDULED'}
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-slate-100 text-slate-800 border border-slate-200">
+                    {selectedJob.section || 'SCHEDULED'}
                   </span>
                 )}
                 {selectedJob.priority === 'URGENT' && (

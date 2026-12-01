@@ -7,7 +7,7 @@ import {
   Copy, Check, FileText, CheckCircle2, Wrench, Clock,
   Loader2, RefreshCw, PoundSterling, TrendingUp, TrendingDown,
   Trash2, Pencil, AlertTriangle, ExternalLink, Image as ImageIcon,
-  Boxes, LayoutGrid, Receipt, Mail, Download, Bell, Camera, History, MessageSquare
+  Boxes, LayoutGrid, Receipt, Mail, Download, Bell, Camera, History, MessageSquare, ArrowUpDown
 } from 'lucide-react';
 import { jobService } from '../../services/jobService';
 import { staffService } from '../../services/staffService';
@@ -885,6 +885,26 @@ export default function MaintenancePipelinePage() {
     }
   };
 
+  const [sectionSortOrder, setSectionSortOrder] = useState({}); // { [secId]: 'oldest' | 'newest' }
+
+  const toggleSectionSort = (secId) => {
+    setSectionSortOrder(prev => ({
+      ...prev,
+      [secId]: prev[secId] === 'oldest' ? 'newest' : 'oldest',
+    }));
+  };
+
+  const sortSectionJobs = (list, secId) => {
+    const order = sectionSortOrder[secId];
+    if (!order) return list; // Default order stays unchanged as today
+    return [...list].sort((a, b) => {
+      const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      const diff = timeA !== timeB ? timeA - timeB : Number(a.id || 0) - Number(b.id || 0);
+      return order === 'oldest' ? diff : -diff;
+    });
+  };
+
   const filteredJobs = jobs.filter(j =>
     (j.title || '').toLowerCase().includes(search.toLowerCase()) ||
     (formatJobDisplayTitle(j) || '').toLowerCase().includes(search.toLowerCase()) ||
@@ -1027,7 +1047,8 @@ export default function MaintenancePipelinePage() {
           <div className="flex-1 overflow-y-auto pr-1 scrollbar-thin">
             {(() => {
               const sec = SECTIONS.find(s => s.id === activeTab) || SECTIONS[0];
-              const sectionJobs = filteredJobs.filter(j => isJobInStage(j.section, sec.id));
+              const sectionJobs = sortSectionJobs(filteredJobs.filter(j => isJobInStage(j.section, sec.id)), sec.id);
+              const sortDir = sectionSortOrder[sec.id];
               const Icon = sec.icon;
               return (
                 <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4 shadow-xs">
@@ -1066,6 +1087,15 @@ export default function MaintenancePipelinePage() {
                           <span>{bulkRemindingSection === 'Quotes' ? 'Sending All...' : `🔔 Remind All Tenants (${sectionJobs.length})`}</span>
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => toggleSectionSort(sec.id)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-xs transition-all cursor-pointer shadow-2xs"
+                        title="Sort work orders in this section (Oldest / Newest)"
+                      >
+                        <ArrowUpDown size={12} />
+                        <span>{sortDir === 'oldest' ? 'Oldest' : 'Newest'}</span>
+                      </button>
                       <span className="text-xs font-black px-3 py-1.5 rounded-xl bg-slate-100 text-slate-800 border border-slate-200 shadow-2xs">
                         {sectionJobs.length} {sectionJobs.length === 1 ? 'Work Order' : 'Work Orders'}
                       </span>
@@ -1196,6 +1226,18 @@ export default function MaintenancePipelinePage() {
                                     <span>{remindingQuoteId === job.id ? '...' : 'Remind'}</span>
                                   </button>
                                 )}
+                                {(job.assignedStaffId || (job.assignedStaffIds && job.assignedStaffIds.length > 0)) && (isJobInStage(job.section, 'Jobs') || isJobInStage(job.section, 'Completed Jobs') || isJobInStage(job.section, 'Invoiced')) && (
+                                  <button
+                                    type="button"
+                                    disabled={remindingContractorCardId === job.id}
+                                    onClick={e => { e.stopPropagation(); handleRemindContractor(job.id); }}
+                                    className="px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-300 font-extrabold text-[10px] flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50 shadow-2xs"
+                                    title="Send instant SMS reminder to contractor to provide report & photos"
+                                  >
+                                    <Bell size={10} className={remindingContractorCardId === job.id ? 'animate-bounce text-blue-600' : 'text-blue-600'} />
+                                    <span>{remindingContractorCardId === job.id ? '...' : 'Remind Tech'}</span>
+                                  </button>
+                                )}
                               </div>
 
                               {job.assignedStaffName && (
@@ -1266,7 +1308,8 @@ export default function MaintenancePipelinePage() {
               className="grid grid-cols-7 gap-3 h-full items-start min-w-[1400px]"
             >
               {SECTIONS.map(sec => {
-                const sectionJobs = filteredJobs.filter(j => isJobInStage(j.section, sec.id));
+                const sectionJobs = sortSectionJobs(filteredJobs.filter(j => isJobInStage(j.section, sec.id)), sec.id);
+                const sortDir = sectionSortOrder[sec.id];
                 const Icon = sec.icon;
                 return (
                   <motion.div
@@ -1308,6 +1351,15 @@ export default function MaintenancePipelinePage() {
                               <span>Remind All</span>
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => toggleSectionSort(sec.id)}
+                            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-bold text-[10px] transition-all cursor-pointer flex-shrink-0"
+                            title="Sort section (Oldest / Newest)"
+                          >
+                            <ArrowUpDown size={10} />
+                            <span>{sortDir === 'oldest' ? 'Old' : 'New'}</span>
+                          </button>
                           <span className="text-xs font-black px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 flex-shrink-0">
                             {sectionJobs.length}
                           </span>
