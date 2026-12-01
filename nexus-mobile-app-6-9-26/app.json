@@ -1,0 +1,70 @@
+{
+  "expo": {
+    "name": "Nexus FMS",
+    "slug": "nexus-mobile-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "nexusfms",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.nexusfms.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Nexus FMS requires camera access to take completion proof photos, receipts, and condition reports for work orders.",
+        "NSPhotoLibraryUsageDescription": "Nexus FMS requires photo library access to upload completion evidence, condition photos, and material receipts.",
+        "NSPhotoLibraryAddUsageDescription": "Nexus FMS requires permission to save photos to your photo library.",
+        "UIBackgroundModes": []
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#00204a"
+      },
+      "package": "com.nexusfms.mobile",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "The app accesses your photos to let you upload work order completion proofs and receipts.",
+          "cameraPermission": "The app uses the camera to capture before/after completion proof photos."
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "cover",
+          "backgroundColor": "#00204a"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/icon.png",
+          "color": "#00204a"
+        }
+      ]
+    ],
+    "owner": "kiaans",
+    "extra": {
+      "eas": {
+        "projectId": "5661d356-0bdd-40e8-9d19-756c6a7b49b1"
+      }
+    }
+  }
+}
